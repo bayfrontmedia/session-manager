@@ -12,6 +12,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
 
+## [3.2.0] - 2026.12.07
+
+### Added
+
+- Added `sess_strict_mode` config key (default `true`) to enable PHP's `session.use_strict_mode`,
+which rejects uninitialized session ID's.
+- All handlers implement `SessionUpdateTimestampHandlerInterface` (`validateId` and `updateTimestamp` methods).
+- Added PHPUnit tests, PHPStan analysis and a GitHub Actions workflow.
+
+### Changed
+
+- The session state is determined using `session_status()` instead of a static property shared between instances.
+- Calling `start()` when a session is already active no longer re-registers the handler or cookie parameters.
+- Expired sessions are checked before the session ID is regenerated.
+- The `cookie_same_site` config value is normalized to `Lax`, `Strict` or `None`.
+Unrecognized values default to `Lax`, which is how browsers treat them.
+- `RedisHandler` and `PredisHandler` store sessions without expiration when `$max_lifetime` is `0`.
+- `RedisHandler` and `PredisHandler` delete sessions using a single command.
+- `PdoHandler::up()` creates a larger `id` column, a `mediumblob` `contents` column and an index on `last_active`.
+Existing tables are not changed.
+- `PdoHandler` quotes the table name, including `database.table` notation.
+- `LocalHandler` creates its directory with `0700` permissions and session files with `0600` permissions.
+
+### Fixed
+
+- Fixed a `sess_lifetime` value of `0` destroying the session on every request and deleting all sessions during
+garbage collection.
+- Fixed `PdoHandler::write()` failing when emulated prepares are disabled.
+- Fixed `PdoHandler::gc()` throwing a `PDOException` from `session_start()`.
+- Fixed flash data being lost when `start()` is called more than once.
+- Fixed flash data using dot notation having a different shape in the current and subsequent requests.
+- Fixed errors when calling `get`, `has`, `set` or `forget` before a session is started.
+- Fixed `RedisHandler::read()` relying on type coercion when a session does not exist.
+- Fixed `LocalHandler` errors from concurrent requests, and partial reads while a session is being written.
+
+### Security
+
+- Handlers reject session ID's containing characters PHP does not generate.
+
 ## [3.1.2] - 2026.02.16
 
 ### Fixed

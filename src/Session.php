@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpPluralMixedCanBeReplacedWithArrayInspection */
 
 namespace Bayfront\SessionManager;
 
@@ -11,12 +11,47 @@ class Session
 
     protected SessionHandlerInterface $handler;
 
+    /**
+     * @var array{
+     *     cookie_name: string,
+     *     cookie_path: string,
+     *     cookie_domain: string,
+     *     cookie_secure: bool,
+     *     cookie_http_only: bool,
+     *     cookie_same_site: 'Lax'|'Strict'|'None',
+     *     sess_regenerate_duration: int,
+     *     sess_lifetime: int,
+     *     sess_gc_probability: int,
+     *     sess_gc_divisor: int,
+     *     sess_strict_mode: bool
+     * }
+     */
     protected array $config;
 
+    /**
+     * @var array<mixed>
+     */
     protected array $flash_data = [];
 
+    /**
+     * Whether flash data has been rotated for the current session.
+     *
+     * @var bool
+     */
+    private bool $flash_loaded = false;
+
+    /**
+     * Kept for backwards compatibility.
+     * The session state is determined using session_status().
+     *
+     * @var bool
+     */
     protected static bool $session_started = false;
 
+    /**
+     * @param SessionHandlerInterface $handler
+     * @param array<string, mixed> $config
+     */
     public function __construct(SessionHandlerInterface $handler, array $config)
     {
 
@@ -32,22 +67,75 @@ class Session
             'sess_regenerate_duration' => 300, // 0 to disable
             'sess_lifetime' => 3600, // 0 "until the browser is closed"
             'sess_gc_probability' => 1, // 0 to disable garbage collection
-            'sess_gc_divisor' => 100
+            'sess_gc_divisor' => 100,
+            'sess_strict_mode' => true // Reject uninitialized session ID's
         ];
 
-        $this->config = Arr::only(array_merge($default_config, $config), [
-            'cookie_name',
-            'cookie_path',
-            'cookie_domain',
-            'cookie_secure',
-            'cookie_http_only',
-            'cookie_same_site',
-            'sess_regenerate_duration',
-            'sess_lifetime',
-            'sess_gc_probability',
-            'sess_gc_divisor'
-        ]);
+        $config = array_merge($default_config, $config);
 
+        $this->config = [
+            'cookie_name' => self::toString($config['cookie_name']),
+            'cookie_path' => self::toString($config['cookie_path']),
+            'cookie_domain' => self::toString($config['cookie_domain']),
+            'cookie_secure' => (bool)$config['cookie_secure'],
+            'cookie_http_only' => (bool)$config['cookie_http_only'],
+            'cookie_same_site' => self::toSameSite($config['cookie_same_site']),
+            'sess_regenerate_duration' => self::toInt($config['sess_regenerate_duration']),
+            'sess_lifetime' => self::toInt($config['sess_lifetime']),
+            'sess_gc_probability' => self::toInt($config['sess_gc_probability']),
+            'sess_gc_divisor' => self::toInt($config['sess_gc_divisor']),
+            'sess_strict_mode' => (bool)$config['sess_strict_mode']
+        ];
+
+    }
+
+    /**
+     * Convert scalar config value to string.
+     *
+     * @param mixed $value
+     * @return string
+     */
+    private static function toString(mixed $value): string
+    {
+        return is_scalar($value) ? (string)$value : '';
+    }
+
+    /**
+     * Normalize SameSite config value.
+     *
+     * Unrecognized values default to "Lax", which is how browsers treat them.
+     *
+     * @param mixed $value
+     * @return 'Lax'|'Strict'|'None'
+     */
+    private static function toSameSite(mixed $value): string
+    {
+        return match (strtolower(self::toString($value))) {
+            'strict' => 'Strict',
+            'none' => 'None',
+            default => 'Lax'
+        };
+    }
+
+    /**
+     * Convert scalar config value to int.
+     *
+     * @param mixed $value
+     * @return int
+     */
+    private static function toInt(mixed $value): int
+    {
+        return is_numeric($value) ? (int)$value : 0;
+    }
+
+    /**
+     * Is a session currently active?
+     *
+     * @return bool
+     */
+    private function isActive(): bool
+    {
+        return session_status() === PHP_SESSION_ACTIVE;
     }
 
     /**
@@ -58,48 +146,68 @@ class Session
     protected function _start(): self
     {
 
-        if (!self::$session_started) {
+        if (!$this->isActive()) {
 
-            session_start([
+            $options = [
                 'name' => $this->config['cookie_name'],
                 'gc_probability' => $this->config['sess_gc_probability'],
                 'gc_divisor' => $this->config['sess_gc_divisor'],
-                'gc_maxlifetime' => $this->config['sess_lifetime']
-            ]);
+                'use_strict_mode' => $this->config['sess_strict_mode'] ? 1 : 0
+            ];
+
+            if ($this->config['sess_lifetime'] > 0) {
+                $options['gc_maxlifetime'] = $this->config['sess_lifetime'];
+            }
+
+            if (!session_start($options)) {
+                self::$session_started = false;
+                return $this;
+            }
 
             self::$session_started = true;
+
+        }
+
+        $now = time();
+
+        // -------------------- Check expired --------------------
+
+        if ($this->config['sess_lifetime'] > 0
+            && $this->getLastActive() > 0
+            && $this->getLastActive() < $now - $this->config['sess_lifetime']) {
+
+            return $this->startNew();
 
         }
 
         // -------------------- Regenerate --------------------
 
         if (!$this->has('__sess.last_regenerate')) {
-            $this->set('__sess.last_regenerate', time());
+            $this->set('__sess.last_regenerate', $now);
         }
 
         if ($this->config['sess_regenerate_duration'] > 0
-            && $this->get('__sess.last_regenerate') < time() - $this->config['sess_regenerate_duration']) { // Needs to regenerate
+            && $this->getLastRegenerate() < $now - $this->config['sess_regenerate_duration']) { // Needs to regenerate
 
             $this->regenerate(true);
 
         }
 
-        // -------------------- Check expired --------------------
-
-        if ($this->has('__sess.last_active')
-            && $this->get('__sess.last_active') < time() - $this->config['sess_lifetime']) {
-
-            $this->startNew();
-
-        }
-
-        $this->set('__sess.last_active', time());
+        $this->set('__sess.last_active', $now);
 
         // -------------------- Flash data --------------------
 
-        $this->flash_data = $this->get('__sess.flash_data', []); // Empty array if not existing
+        if (!$this->flash_loaded) {
 
-        $this->forget('__sess.flash_data'); // Remove array if existing
+            $flash_data = $this->get('__sess.flash_data', []); // Empty array if not existing
+
+            $this->flash_data = is_array($flash_data) ? $flash_data : [];
+
+            $this->forget('__sess.flash_data'); // Remove array if existing
+
+            $this->flash_loaded = true;
+
+        }
 
         return $this;
 
@@ -113,16 +221,20 @@ class Session
     public function start(): self
     {
 
-        session_set_save_handler($this->handler, true);
+        if (!$this->isActive()) {
 
-        session_set_cookie_params([
-            'lifetime' => $this->config['sess_lifetime'],
-            'path' => $this->config['cookie_path'],
-            'domain' => $this->config['cookie_domain'],
-            'secure' => $this->config['cookie_secure'],
-            'httponly' => $this->config['cookie_http_only'],
-            'samesite' => $this->config['cookie_same_site']
-        ]);
+            session_set_save_handler($this->handler, true);
+
+            session_set_cookie_params([
+                'lifetime' => $this->config['sess_lifetime'],
+                'path' => $this->config['cookie_path'],
+                'domain' => $this->config['cookie_domain'],
+                'secure' => $this->config['cookie_secure'],
+                'httponly' => $this->config['cookie_http_only'],
+                'samesite' => $this->config['cookie_same_site']
+            ]);
+
+        }
 
         return $this->_start();
 
@@ -149,7 +261,7 @@ class Session
     public function regenerate(bool $delete_old_session = false): self
     {
 
-        if (self::$session_started === true) {
+        if ($this->isActive()) {
 
             session_regenerate_id($delete_old_session);
             $this->set('__sess.last_regenerate', time());
@@ -168,16 +280,18 @@ class Session
     public function destroy(): self
     {
 
-        if (self::$session_started === true) {
+        if ($this->isActive()) {
 
             session_unset();
             session_destroy();
             $_SESSION = []; // Manually clear for this request
             Cookie::forget($this->config['cookie_name'], $this->config['cookie_path'], $this->config['cookie_domain'], $this->config['cookie_secure'], $this->config['cookie_http_only'], $this->config['cookie_same_site']); // Remove cookie
 
-            self::$session_started = false;
+            $this->flash_loaded = false;
 
         }
+
+        self::$session_started = false;
 
         return $this;
 
@@ -190,7 +304,8 @@ class Session
      */
     public function getId(): string
     {
-        return session_id();
+        $id = session_id();
+        return is_string($id) ? $id : '';
     }
 
     /**
@@ -200,7 +315,7 @@ class Session
      */
     public function getLastActive(): int
     {
-        return $this->get('__sess.last_active', 0);
+        return self::toInt($this->get('__sess.last_active', 0));
     }
 
     /**
@@ -210,7 +325,29 @@ class Session
      */
     public function getLastRegenerate(): int
     {
-        return $this->get('__sess.last_regenerate', 0);
+        return self::toInt($this->get('__sess.last_regenerate', 0));
+    }
+
+    /**
+     * Get the $_SESSION array, or an empty array if not existing.
+     *
+     * @return array<mixed>
+     */
+    private function getSessionArray(): array
+    {
+        return $_SESSION ?? [];
+    }
+
+    /**
+     * Ensure the $_SESSION array exists before it is modified.
+     *
+     * @return void
+     */
+    private function ensureSessionArray(): void
+    {
+        if (!isset($_SESSION)) {
+            $_SESSION = [];
+        }
     }
 
     /**
@@ -223,10 +360,10 @@ class Session
     public function get(?string $key = NULL, mixed $default = NULL): mixed
     {
         if (NULL === $key) {
-            return $_SESSION;
+            return $this->getSessionArray();
         }
 
-        return Arr::get($_SESSION, $key, $default);
+        return Arr::get($this->getSessionArray(), $key, $default);
 
     }
 
@@ -238,7 +375,7 @@ class Session
      */
     public function has(string $key): bool
     {
-        return Arr::has($_SESSION, $key);
+        return Arr::has($this->getSessionArray(), $key);
     }
 
     /**
@@ -250,6 +387,7 @@ class Session
      */
     public function set(string $key, mixed $value): self
     {
+        $this->ensureSessionArray();
         Arr::set($_SESSION, $key, $value);
         return $this;
     }
@@ -257,11 +395,12 @@ class Session
     /**
      * Remove a single key, or an array of keys from the $_SESSION array using dot notation.
      *
-     * @param array|string $keys
+     * @param array<string>|string $keys
      * @return self
      */
     public function forget(array|string $keys): self
     {
+        $this->ensureSessionArray();
         Arr::forget($_SESSION, $keys);
         return $this;
     }
@@ -284,7 +423,7 @@ class Session
     public function flash(string $key, mixed $value): self
     {
         $this->set('__sess.flash_data.' . $key, $value);
-        $this->flash_data[$key] = $value; // Make available for current request
+        Arr::set($this->flash_data, $key, $value); // Make available for current request
         return $this;
     }
 
@@ -292,10 +431,10 @@ class Session
      * Returns value of single flash data key in dot notation, or entire array, with optional default value.
      *
      * @param string|null $key (Returns the entire flash array when NULL)
-     * @param null $default
+     * @param mixed|null $default
      * @return mixed
      */
-    public function getFlash(?string $key = NULL, $default = NULL): mixed
+    public function getFlash(?string $key = NULL, mixed $default = NULL): mixed
     {
 
         if (NULL === $key) {
@@ -320,7 +459,7 @@ class Session
     /**
      * Keeps specific flash data keys available for the subsequent request.
      *
-     * @param array $keys
+     * @param array<string> $keys
      * @return self
      */
     public function keepFlash(array $keys): self
@@ -347,7 +486,7 @@ class Session
     {
 
         foreach ($this->flash_data as $k => $v) {
-            $this->flash($k, $v);
+            $this->flash((string)$k, $v);
         }
 
         return $this;

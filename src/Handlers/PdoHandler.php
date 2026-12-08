@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpComposerExtensionStubsInspection */
 
 namespace Bayfront\SessionManager\Handlers;
 
@@ -6,9 +6,12 @@ use Bayfront\SessionManager\HandlerException;
 use PDO;
 use PDOException;
 use SessionHandlerInterface;
+use SessionUpdateTimestampHandlerInterface;
 
-class PdoHandler implements SessionHandlerInterface
+class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
 {
+
+    use HandlerTrait;
 
     protected PDO $pdo;
 
@@ -16,6 +19,8 @@ class PdoHandler implements SessionHandlerInterface
 
     /**
      * PDO constructor.
+     *
+     * NOTE: The PDO error mode is set to PDO::ERRMODE_EXCEPTION.
      *
      * @param PDO $pdo
      * @param string $table
@@ -31,6 +36,32 @@ class PdoHandler implements SessionHandlerInterface
     }
 
     /**
+     * Get quoted table name, supporting "database.table" notation.
+     *
+     * @return string
+     */
+    private function getTable(): string
+    {
+
+        $segments = [];
+
+        foreach (explode('.', $this->table) as $segment) {
+
+            if (strlen($segment) > 1 && str_starts_with($segment, '`') && str_ends_with($segment, '`')) { // Already quoted
+                $segments[] = $segment;
+            } else {
+                $segments[] = '`' . str_replace('`', '``', $segment) . '`';
+            }
+
+        }
+
+        return implode('.', $segments);
+
+    }
+
+    /**
+     * Create the database table if not existing.
+     *
      * @return void
      * @throws HandlerException
      */
@@ -39,7 +70,7 @@ class PdoHandler implements SessionHandlerInterface
 
         try {
 
-            $query = $this->pdo->prepare("CREATE TABLE IF NOT EXISTS $this->table (`id` varchar(32) NOT NULL PRIMARY KEY, `contents` text NOT NULL, `last_active` TIMESTAMP NOT NULL ON UPDATE CURRENT_TIMESTAMP)");
+            $query = $this->pdo->prepare("CREATE TABLE IF NOT EXISTS {$this->getTable()} (`id` varchar(128) NOT NULL PRIMARY KEY, `contents` mediumblob NOT NULL, `last_active` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX `last_active` (`last_active`))");
 
             $query->execute();
 
@@ -79,9 +110,13 @@ class PdoHandler implements SessionHandlerInterface
     public function read(string $id): string
     {
 
+        if (!$this->isValidId($id)) {
+            return '';
+        }
+
         try {
 
-            $stmt = $this->pdo->prepare("SELECT contents FROM $this->table WHERE id = :id");
+            $stmt = $this->pdo->prepare("SELECT contents FROM {$this->getTable()} WHERE id = :id");
 
             $stmt->execute([
                 ':id' => $id
@@ -89,11 +124,7 @@ class PdoHandler implements SessionHandlerInterface
 
             $read = $stmt->fetchColumn();
 
-            if ($read) {
-                return $read;
-            }
-
-            return '';
+            return is_scalar($read) ? (string)$read : '';
 
         } catch (PDOException) {
 
@@ -111,13 +142,19 @@ class PdoHandler implements SessionHandlerInterface
     public function write(string $id, string $data): bool
     {
 
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
         try {
 
-            $stmt = $this->pdo->prepare("INSERT INTO $this->table (id, contents, last_active) values (:id, :contents, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE contents=:contents, last_active=CURRENT_TIMESTAMP");
+            // Named parameters cannot be reused when emulated prepares are disabled
+            $stmt = $this->pdo->prepare("INSERT INTO {$this->getTable()} (id, contents, last_active) VALUES (:id, :contents, CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE contents = :contents_update, last_active = CURRENT_TIMESTAMP");
 
             $stmt->execute([
                 ':id' => $id,
-                ':contents' => $data
+                ':contents' => $data,
+                ':contents_update' => $data
             ]);
 
         } catch (PDOException) {
@@ -137,9 +174,13 @@ class PdoHandler implements SessionHandlerInterface
     public function destroy(string $id): bool
     {
 
+        if (!$this->isValidId($id)) {
+            return true;
+        }
+
         try {
 
-            $stmt = $this->pdo->prepare("DELETE FROM $this->table WHERE id = :id");
+            $stmt = $this->pdo->prepare("DELETE FROM {$this->getTable()} WHERE id = :id");
 
             $stmt->execute([
                 ':id' => $id
@@ -154,7 +195,7 @@ class PdoHandler implements SessionHandlerInterface
     }
 
     /**
-     * This method should always return TRUE, even if no rows were deleted.
+     * Returns number of deleted sessions, or false on failure.
      *
      * @param int $max_lifetime
      * @return int|false
@@ -162,12 +203,63 @@ class PdoHandler implements SessionHandlerInterface
     public function gc(int $max_lifetime): int|false
     {
 
-        $stmt = $this->pdo->prepare("DELETE FROM $this->table WHERE last_active < DATE_SUB(NOW(), INTERVAL " . $max_lifetime . " SECOND)");
+        try {
 
-        $stmt->execute();
+            $stmt = $this->pdo->prepare("DELETE FROM {$this->getTable()} WHERE last_active < DATE_SUB(NOW(), INTERVAL " . $max_lifetime . " SECOND)");
 
-        return $stmt->rowCount();
+            $stmt->execute();
 
+            return $stmt->rowCount();
+
+        } catch (PDOException) {
+
+            return false;
+
+        }
+
+    }
+
+    /**
+     * Check if session ID exists.
+     *
+     * @param string $id
+     * @return bool
+     */
+    public function validateId(string $id): bool
+    {
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        try {
+
+            $stmt = $this->pdo->prepare("SELECT 1 FROM {$this->getTable()} WHERE id = :id");
+
+            $stmt->execute([
+                ':id' => $id
+            ]);
+
+            return $stmt->fetchColumn() !== false;
+
+        } catch (PDOException) {
+
+            return false;
+
+        }
+
+    }
+
+    /**
+     * Update last active time of unchanged session.
+     *
+     * @param string $id
+     * @param string $data
+     * @return bool
+     */
+    public function updateTimestamp(string $id, string $data): bool
+    {
+        return $this->write($id, $data);
     }
 
 }

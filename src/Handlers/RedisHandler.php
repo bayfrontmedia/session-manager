@@ -1,17 +1,25 @@
-<?php
+<?php /** @noinspection PhpComposerExtensionStubsInspection */
 
 namespace Bayfront\SessionManager\Handlers;
 
 use Redis;
 use SessionHandlerInterface;
+use SessionUpdateTimestampHandlerInterface;
 
-class RedisHandler implements SessionHandlerInterface
+class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
 {
+
+    use RedisHandlerTrait;
 
     protected Redis $redis;
     protected int $max_lifetime; // In seconds
     protected string $key_prefix;
 
+    /**
+     * @param Redis $redis
+     * @param int $max_lifetime (In seconds. 0 for no expiration)
+     * @param string $key_prefix
+     */
     public function __construct(Redis $redis, int $max_lifetime, string $key_prefix = '')
     {
         $this->redis = $redis;
@@ -20,49 +28,20 @@ class RedisHandler implements SessionHandlerInterface
     }
 
     /**
-     * Get key prefix.
-     *
-     * @return string
-     */
-    protected function getKeyPrefix(): string
-    {
-
-        $prefix = $this->key_prefix;
-
-        if ($prefix !== '') {
-            return rtrim($prefix, ':') . ':';
-        }
-
-        return $prefix;
-
-    }
-
-    /**
-     * @param string $path
-     * @param string $name (Name of cookie to be set)
-     *
-     * @return bool
-     */
-    public function open(string $path, string $name): bool
-    {
-        return true;
-    }
-
-    /**
-     * @return bool
-     */
-    public function close(): bool
-    {
-        return true;
-    }
-
-    /**
      * @param string $id
      * @return string
      */
     public function read(string $id): string
     {
-        return $this->redis->get($this->getKeyPrefix() . $id) ?? '';
+
+        if (!$this->isValidId($id)) {
+            return '';
+        }
+
+        $read = $this->redis->get($this->getKeyPrefix() . $id);
+
+        return is_string($read) ? $read : ''; // Returns false if not existing
+
     }
 
     /**
@@ -72,7 +51,17 @@ class RedisHandler implements SessionHandlerInterface
      */
     public function write(string $id, string $data): bool
     {
-        return $this->redis->setex($this->getKeyPrefix() . $id, $this->max_lifetime, $data);
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        if ($this->max_lifetime > 0) {
+            return $this->redis->setex($this->getKeyPrefix() . $id, $this->max_lifetime, $data) === true;
+        }
+
+        return $this->redis->set($this->getKeyPrefix() . $id, $data) === true;
+
     }
 
     /**
@@ -81,20 +70,52 @@ class RedisHandler implements SessionHandlerInterface
      */
     public function destroy(string $id): bool
     {
-        if ($this->redis->exists($this->getKeyPrefix() . $id)) {
-            $this->redis->del($this->getKeyPrefix() . $id) > 0;
+
+        if ($this->isValidId($id)) {
+            $this->redis->del($this->getKeyPrefix() . $id);
         }
 
         return true;
+
     }
 
     /**
-     * @param int $max_lifetime
-     * @return int|false
+     * Check if session ID exists.
+     *
+     * @param string $id
+     * @return bool
      */
-    public function gc(int $max_lifetime): int|false
+    public function validateId(string $id): bool
     {
-        return 0;
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        $exists = $this->redis->exists($this->getKeyPrefix() . $id);
+
+        return is_int($exists) ? $exists > 0 : $exists === true;
+
+    }
+
+    /**
+     * Refresh expiration of unchanged session.
+     *
+     * @param string $id
+     * @param string $data
+     * @return bool
+     */
+    public function updateTimestamp(string $id, string $data): bool
+    {
+
+        if ($this->max_lifetime > 0
+            && $this->isValidId($id)
+            && $this->redis->expire($this->getKeyPrefix() . $id, $this->max_lifetime) === true) {
+            return true;
+        }
+
+        return $this->write($id, $data);
+
     }
 
 }
