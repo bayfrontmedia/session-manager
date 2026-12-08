@@ -48,6 +48,7 @@ A `\SessionHandlerInterface` must be passed to the `Bayfront\SessionManager\Sess
 There are a variety of session handlers available, each with their own required configuration. 
 
 In addition, you may also create and use your own session handlers to be used with Session Manager.
+To support [strict mode](#start-using-session-manager), your own handlers should also implement `\SessionUpdateTimestampHandlerInterface`.
 
 **LocalHandler**
 
@@ -189,6 +190,11 @@ When `sess_lifetime` is `0`, PHP's `session.gc_maxlifetime` setting is used to d
 
 The `sess_strict_mode` key enables PHP's [strict mode](https://www.php.net/manual/en/session.configuration.php#ini.session.use-strict-mode),
 which rejects uninitialized session ID's to help prevent session fixation.
+This value overrides the `session.use_strict_mode` setting in `php.ini`.
+
+NOTE: Strict mode requires the handler to implement `SessionUpdateTimestampHandlerInterface`,
+which all included handlers do. When using your own handler, implement its `validateId` method to return
+whether a session with the given ID exists. Otherwise, PHP will accept any session ID, even with strict mode enabled.
 
 **NOTE:** Be sure to call [start](#start) before using any other methods to ensure the session has begun.
 
