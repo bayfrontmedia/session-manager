@@ -100,6 +100,7 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
      */
     public function close(): bool
     {
+        $this->clearPrefetched();
         return true;
     }
 
@@ -111,8 +112,22 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
     {
 
         if (!$this->isValidId($id)) {
+            $this->clearPrefetched();
             return '';
         }
+
+        return $this->takePrefetched($id) ?? $this->fetch($id) ?? '';
+
+    }
+
+    /**
+     * Fetch session contents, or NULL if not existing or on failure.
+     *
+     * @param string $id
+     * @return string|null
+     */
+    private function fetch(string $id): ?string
+    {
 
         try {
 
@@ -122,13 +137,17 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
                 ':id' => $id
             ]);
 
-            $read = $stmt->fetchColumn();
+            $read = $stmt->fetchColumn(); // Returns false if not existing
 
-            return is_scalar($read) ? (string)$read : '';
+            if ($read === false || !is_scalar($read)) {
+                return null;
+            }
+
+            return (string)$read;
 
         } catch (PDOException) {
 
-            return '';
+            return null;
 
         }
 
@@ -141,6 +160,8 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
      */
     public function write(string $id, string $data): bool
     {
+
+        $this->clearPrefetched();
 
         if (!$this->isValidId($id)) {
             return false;
@@ -173,6 +194,8 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
      */
     public function destroy(string $id): bool
     {
+
+        $this->clearPrefetched();
 
         if (!$this->isValidId($id)) {
             return true;
@@ -222,6 +245,8 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
     /**
      * Check if session ID exists.
      *
+     * The session data is kept to be returned by the following read().
+     *
      * @param string $id
      * @return bool
      */
@@ -232,21 +257,15 @@ class PdoHandler implements SessionHandlerInterface, SessionUpdateTimestampHandl
             return false;
         }
 
-        try {
+        $data = $this->fetch($id);
 
-            $stmt = $this->pdo->prepare("SELECT 1 FROM {$this->getTable()} WHERE id = :id");
-
-            $stmt->execute([
-                ':id' => $id
-            ]);
-
-            return $stmt->fetchColumn() !== false;
-
-        } catch (PDOException) {
-
+        if ($data === null) {
             return false;
-
         }
+
+        $this->setPrefetched($id, $data);
+
+        return true;
 
     }
 

@@ -147,6 +147,36 @@ class PdoHandlerTest extends TestCase
 
     }
 
+    public function testValidateIdDataIsReusedByRead(): void
+    {
+
+        $stmt = $this->statement();
+        $stmt->method('fetchColumn')->willReturn('data');
+
+        $this->pdo->expects($this->once())
+            ->method('prepare')
+            ->with('SELECT contents FROM `sessions` WHERE id = :id')
+            ->willReturn($stmt);
+
+        $handler = new PdoHandler($this->pdo);
+
+        $this->assertTrue($handler->validateId('abc123'));
+        $this->assertSame('data', $handler->read('abc123'));
+
+    }
+
+    public function testValidateIdReturnsFalseOnException(): void
+    {
+
+        $this->pdo->method('prepare')->willThrowException(new PDOException('Error'));
+
+        $handler = new PdoHandler($this->pdo);
+
+        $this->assertFalse($handler->validateId('abc123'));
+        $this->assertSame('', $handler->read('abc123'));
+
+    }
+
     public function testUpThrowsHandlerException(): void
     {
 

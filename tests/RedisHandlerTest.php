@@ -100,12 +100,60 @@ class RedisHandlerTest extends TestCase
     public function testValidateId(): void
     {
 
-        $this->redis->method('exists')->willReturnOnConsecutiveCalls(1, 0);
+        $this->redis->method('get')->willReturnOnConsecutiveCalls('data', false);
 
         $handler = new RedisHandler($this->redis, 3600);
 
         $this->assertTrue($handler->validateId('abc123'));
         $this->assertFalse($handler->validateId('abc123'));
+
+    }
+
+    public function testValidateIdDataIsReusedByRead(): void
+    {
+
+        $this->redis->expects($this->once())->method('get')->with('abc123')->willReturn('data');
+        $this->redis->expects($this->never())->method('exists');
+
+        $handler = new RedisHandler($this->redis, 3600);
+
+        $this->assertTrue($handler->validateId('abc123'));
+        $this->assertSame('data', $handler->read('abc123'));
+
+    }
+
+    public function testPrefetchedDataIsOnlyUsedOnceAndForSameId(): void
+    {
+
+        $this->redis->expects($this->exactly(4))
+            ->method('get')
+            ->willReturnOnConsecutiveCalls('first', 'other', 'second', 'third');
+        $this->redis->method('setex')->willReturn(true);
+
+        $handler = new RedisHandler($this->redis, 3600);
+
+        $this->assertTrue($handler->validateId('abc123')); // get: first
+        $this->assertSame('other', $handler->read('def456')); // Different ID: get
+
+        $this->assertTrue($handler->validateId('abc123')); // get: second
+        $this->assertSame('second', $handler->read('abc123')); // Prefetched
+        $this->assertSame('third', $handler->read('abc123')); // Only used once: get
+
+    }
+
+    public function testWriteClearsPrefetchedData(): void
+    {
+
+        $this->redis->expects($this->exactly(2))
+            ->method('get')
+            ->willReturnOnConsecutiveCalls('old', 'new');
+        $this->redis->method('setex')->willReturn(true);
+
+        $handler = new RedisHandler($this->redis, 3600);
+
+        $this->assertTrue($handler->validateId('abc123'));
+        $handler->write('abc123', 'new');
+        $this->assertSame('new', $handler->read('abc123'));
 
     }
 

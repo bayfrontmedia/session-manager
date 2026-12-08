@@ -74,30 +74,48 @@ class Session
         $config = array_merge($default_config, $config);
 
         $this->config = [
-            'cookie_name' => self::toString($config['cookie_name']),
-            'cookie_path' => self::toString($config['cookie_path']),
-            'cookie_domain' => self::toString($config['cookie_domain']),
-            'cookie_secure' => (bool)$config['cookie_secure'],
-            'cookie_http_only' => (bool)$config['cookie_http_only'],
+            'cookie_name' => self::toString($config['cookie_name'], $default_config['cookie_name']),
+            'cookie_path' => self::toString($config['cookie_path'], $default_config['cookie_path']),
+            'cookie_domain' => self::toString($config['cookie_domain'], $default_config['cookie_domain']),
+            'cookie_secure' => self::toBool($config['cookie_secure'], $default_config['cookie_secure']),
+            'cookie_http_only' => self::toBool($config['cookie_http_only'], $default_config['cookie_http_only']),
             'cookie_same_site' => self::toSameSite($config['cookie_same_site']),
-            'sess_regenerate_duration' => self::toInt($config['sess_regenerate_duration']),
-            'sess_lifetime' => self::toInt($config['sess_lifetime']),
-            'sess_gc_probability' => self::toInt($config['sess_gc_probability']),
-            'sess_gc_divisor' => self::toInt($config['sess_gc_divisor']),
-            'sess_strict_mode' => (bool)$config['sess_strict_mode']
+            'sess_regenerate_duration' => self::toInt($config['sess_regenerate_duration'], $default_config['sess_regenerate_duration']),
+            'sess_lifetime' => self::toInt($config['sess_lifetime'], $default_config['sess_lifetime']),
+            'sess_gc_probability' => self::toInt($config['sess_gc_probability'], $default_config['sess_gc_probability']),
+            'sess_gc_divisor' => self::toInt($config['sess_gc_divisor'], $default_config['sess_gc_divisor']),
+            'sess_strict_mode' => self::toBool($config['sess_strict_mode'], $default_config['sess_strict_mode'])
         ];
 
     }
 
+    /*
+     * Config values are converted the same way PHP coerces scalar arguments.
+     * Values which cannot be converted use the default value.
+     */
+
     /**
-     * Convert scalar config value to string.
+     * Convert config value to string.
      *
      * @param mixed $value
+     * @param string $default
      * @return string
      */
-    private static function toString(mixed $value): string
+    private static function toString(mixed $value, string $default = ''): string
     {
-        return is_scalar($value) ? (string)$value : '';
+        return is_scalar($value) ? (string)$value : $default;
+    }
+
+    /**
+     * Convert config value to bool.
+     *
+     * @param mixed $value
+     * @param bool $default
+     * @return bool
+     */
+    private static function toBool(mixed $value, bool $default): bool
+    {
+        return is_scalar($value) ? (bool)$value : $default;
     }
 
     /**
@@ -118,14 +136,15 @@ class Session
     }
 
     /**
-     * Convert scalar config value to int.
+     * Convert config value to int.
      *
      * @param mixed $value
+     * @param int $default
      * @return int
      */
-    private static function toInt(mixed $value): int
+    private static function toInt(mixed $value, int $default = 0): int
     {
-        return is_numeric($value) ? (int)$value : 0;
+        return is_numeric($value) ? (int)$value : $default;
     }
 
     /**
@@ -136,6 +155,16 @@ class Session
     private function isActive(): bool
     {
         return session_status() === PHP_SESSION_ACTIVE;
+    }
+
+    /**
+     * Is a session currently active, and was it started using start()?
+     *
+     * @return bool
+     */
+    private function isStarted(): bool
+    {
+        return self::$session_started && $this->isActive();
     }
 
     /**
@@ -164,9 +193,9 @@ class Session
                 return $this;
             }
 
-            self::$session_started = true;
-
         }
+
+        self::$session_started = true;
 
         $now = time();
 
@@ -261,7 +290,7 @@ class Session
     public function regenerate(bool $delete_old_session = false): self
     {
 
-        if ($this->isActive()) {
+        if ($this->isStarted()) {
 
             session_regenerate_id($delete_old_session);
             $this->set('__sess.last_regenerate', time());
@@ -280,7 +309,7 @@ class Session
     public function destroy(): self
     {
 
-        if ($this->isActive()) {
+        if ($this->isStarted()) {
 
             session_unset();
             session_destroy();

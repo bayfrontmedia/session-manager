@@ -35,13 +35,24 @@ class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     {
 
         if (!$this->isValidId($id)) {
+            $this->clearPrefetched();
             return '';
         }
 
+        return $this->takePrefetched($id) ?? $this->fetch($id) ?? '';
+
+    }
+
+    /**
+     * Get session data, or NULL if not existing.
+     *
+     * @param string $id
+     * @return string|null
+     */
+    private function fetch(string $id): ?string
+    {
         $read = $this->redis->get($this->getKeyPrefix() . $id);
-
-        return is_string($read) ? $read : ''; // Returns false if not existing
-
+        return is_string($read) ? $read : null; // Returns false if not existing
     }
 
     /**
@@ -51,6 +62,8 @@ class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
      */
     public function write(string $id, string $data): bool
     {
+
+        $this->clearPrefetched();
 
         if (!$this->isValidId($id)) {
             return false;
@@ -71,6 +84,8 @@ class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     public function destroy(string $id): bool
     {
 
+        $this->clearPrefetched();
+
         if ($this->isValidId($id)) {
             $this->redis->del($this->getKeyPrefix() . $id);
         }
@@ -82,6 +97,8 @@ class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     /**
      * Check if session ID exists.
      *
+     * The session data is kept to be returned by the following read().
+     *
      * @param string $id
      * @return bool
      */
@@ -92,9 +109,15 @@ class RedisHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
             return false;
         }
 
-        $exists = $this->redis->exists($this->getKeyPrefix() . $id);
+        $data = $this->fetch($id);
 
-        return is_int($exists) ? $exists > 0 : $exists === true;
+        if ($data === null) {
+            return false;
+        }
+
+        $this->setPrefetched($id, $data);
+
+        return true;
 
     }
 

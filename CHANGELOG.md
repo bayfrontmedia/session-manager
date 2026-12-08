@@ -19,11 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `sess_strict_mode` config key (default `true`) to enable PHP's `session.use_strict_mode`,
 which rejects uninitialized session ID's.
 - All handlers implement `SessionUpdateTimestampHandlerInterface` (`validateId` and `updateTimestamp` methods).
+Session data fetched by `validateId` is reused by the following `read`, so strict mode does not add a
+request to the session storage.
 - Added PHPUnit tests, PHPStan analysis and a GitHub Actions workflow.
 
 ### Changed
 
-- The session state is determined using `session_status()` instead of a static property shared between instances.
+- The session state is also checked using `session_status()`, so `regenerate()` and `destroy()` do nothing
+after the session has been closed (e.g. using `session_write_close()`).
+- Config values which cannot be converted to the expected type use the default value.
 - Calling `start()` when a session is already active no longer re-registers the handler or cookie parameters.
 - Expired sessions are checked before the session ID is regenerated.
 - The `cookie_same_site` config value is normalized to `Lax`, `Strict` or `None`.

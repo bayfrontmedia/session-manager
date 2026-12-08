@@ -35,10 +35,11 @@ class PredisHandler implements SessionHandlerInterface, SessionUpdateTimestampHa
     {
 
         if (!$this->isValidId($id)) {
+            $this->clearPrefetched();
             return '';
         }
 
-        return $this->client->get($this->getKeyPrefix() . $id) ?? '';
+        return $this->takePrefetched($id) ?? $this->client->get($this->getKeyPrefix() . $id) ?? '';
 
     }
 
@@ -49,6 +50,8 @@ class PredisHandler implements SessionHandlerInterface, SessionUpdateTimestampHa
      */
     public function write(string $id, string $data): bool
     {
+
+        $this->clearPrefetched();
 
         if (!$this->isValidId($id)) {
             return false;
@@ -71,6 +74,8 @@ class PredisHandler implements SessionHandlerInterface, SessionUpdateTimestampHa
     public function destroy(string $id): bool
     {
 
+        $this->clearPrefetched();
+
         if ($this->isValidId($id)) {
             $this->client->del($this->getKeyPrefix() . $id);
         }
@@ -82,12 +87,28 @@ class PredisHandler implements SessionHandlerInterface, SessionUpdateTimestampHa
     /**
      * Check if session ID exists.
      *
+     * The session data is kept to be returned by the following read().
+     *
      * @param string $id
      * @return bool
      */
     public function validateId(string $id): bool
     {
-        return $this->isValidId($id) && $this->client->exists($this->getKeyPrefix() . $id) > 0;
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        $data = $this->client->get($this->getKeyPrefix() . $id);
+
+        if ($data === null) {
+            return false;
+        }
+
+        $this->setPrefetched($id, $data);
+
+        return true;
+
     }
 
     /**

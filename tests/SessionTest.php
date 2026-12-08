@@ -3,8 +3,12 @@
 namespace Bayfront\SessionManager\Tests;
 
 use Bayfront\SessionManager\Handlers\LocalHandler;
+use Bayfront\SessionManager\Handlers\PredisHandler;
 use Bayfront\SessionManager\Session;
 use PHPUnit\Framework\TestCase;
+use Predis\Client;
+use Predis\Response\Status;
+use SessionHandlerInterface;
 
 /**
  * Sessions modify global state, so each test runs in its own process.
@@ -17,7 +21,7 @@ class SessionTest extends TestCase
 
     private string $root;
 
-    private LocalHandler $handler;
+    private SessionHandlerInterface $handler;
 
     protected function setUp(): void
     {
@@ -236,6 +240,91 @@ class SessionTest extends TestCase
         $this->assertSame(0, $session->getLastActive());
         $this->assertSame($session, $session->regenerate());
         $this->assertSame($session, $session->destroy());
+
+    }
+
+    public function testNonScalarConfigUsesDefaults(): void
+    {
+
+        $this->newSession([
+            'cookie_name' => null,
+            'cookie_path' => [],
+            'sess_lifetime' => 'invalid'
+        ])->start();
+
+        $this->assertSame('bfm_sess', session_name());
+        $this->assertSame('/', session_get_cookie_params()['path']);
+        $this->assertSame(3600, session_get_cookie_params()['lifetime']);
+
+    }
+
+    public function testExternalSessionIsNotRegeneratedOrDestroyed(): void
+    {
+
+        session_set_save_handler($this->handler, true);
+        session_start();
+        $id = session_id();
+
+        $session = $this->newSession();
+
+        $session->regenerate();
+        $this->assertSame($id, session_id());
+
+        $session->destroy();
+        $this->assertSame(PHP_SESSION_ACTIVE, session_status());
+
+    }
+
+    public function testRegenerateAndDestroyAfterWriteClose(): void
+    {
+
+        $session = $this->newSession()->start();
+        session_write_close();
+
+        $this->assertSame($session, $session->regenerate());
+        $this->assertSame($session, $session->destroy());
+
+    }
+
+    public function testStrictModeReadsStorageOncePerRequest(): void
+    {
+
+        /** @var array<string, string> $store */
+        $store = [];
+        $gets = 0;
+
+        $client = $this->getMockBuilder(Client::class)
+            ->disableOriginalConstructor()
+            ->addMethods(['get', 'setex', 'exists', 'expire'])
+            ->getMock();
+
+        $client->method('expire')->willReturn(1);
+
+        $client->expects($this->never())->method('exists');
+
+        $client->method('get')->willReturnCallback(function (string $key) use (&$store, &$gets): ?string {
+            $gets++;
+            return $store[$key] ?? null;
+        });
+
+        $client->method('setex')->willReturnCallback(function (string $key, int $ttl, string $data) use (&$store): Status {
+            $store[$key] = $data;
+            return Status::get('OK');
+        });
+
+        $this->handler = new PredisHandler($client, 3600);
+
+        $session = $this->newSession()->start();
+        $session->set('foo', 'bar');
+
+        $gets = 0;
+
+        $session = $this->nextRequest();
+
+        $this->assertSame('bar', $session->get('foo'));
+        $this->assertSame(1, $gets);
+
+        session_write_close(); // Close while the mock is still active
 
     }
 

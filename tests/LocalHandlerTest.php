@@ -108,6 +108,34 @@ class LocalHandlerTest extends TestCase
         $this->assertSame(0, $this->handler->gc(50));
     }
 
+    public function testValidateIdDataIsReusedByRead(): void
+    {
+
+        $this->handler->open('', 'test');
+        $this->handler->write('abc123', 'data');
+
+        $this->assertTrue($this->handler->validateId('abc123'));
+
+        unlink($this->root . '/sess_abc123'); // Prove read() does not access the file
+
+        $this->assertSame('data', $this->handler->read('abc123'));
+        $this->assertSame('', $this->handler->read('abc123')); // Only used once
+
+    }
+
+    public function testDestroyClearsPrefetchedData(): void
+    {
+
+        $this->handler->open('', 'test');
+        $this->handler->write('abc123', 'data');
+
+        $this->assertTrue($this->handler->validateId('abc123'));
+        $this->handler->destroy('abc123');
+
+        $this->assertSame('', $this->handler->read('abc123'));
+
+    }
+
     public function testUpdateTimestamp(): void
     {
 

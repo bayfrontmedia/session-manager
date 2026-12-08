@@ -51,6 +51,7 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
      */
     public function close(): bool
     {
+        $this->clearPrefetched();
         return true;
     }
 
@@ -61,14 +62,32 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     public function read(string $id): string
     {
 
-        if (!$this->isValidId($id) || !is_file($this->getPath($id))) {
+        if (!$this->isValidId($id)) {
+            $this->clearPrefetched();
             return '';
+        }
+
+        return $this->takePrefetched($id) ?? $this->fetch($id) ?? '';
+
+    }
+
+    /**
+     * Read session file, or NULL if not existing.
+     *
+     * @param string $id
+     * @return string|null
+     */
+    private function fetch(string $id): ?string
+    {
+
+        if (!is_file($this->getPath($id))) {
+            return null;
         }
 
         $handle = @fopen($this->getPath($id), 'rb');
 
         if ($handle === false) {
-            return '';
+            return null;
         }
 
         flock($handle, LOCK_SH);
@@ -76,7 +95,7 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
         flock($handle, LOCK_UN);
         fclose($handle);
 
-        return is_string($read) ? $read : '';
+        return is_string($read) ? $read : null;
 
     }
 
@@ -87,6 +106,8 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
      */
     public function write(string $id, string $data): bool
     {
+
+        $this->clearPrefetched();
 
         if (!$this->isValidId($id)) {
             return false;
@@ -110,6 +131,8 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
      */
     public function destroy(string $id): bool
     {
+
+        $this->clearPrefetched();
 
         if ($this->isValidId($id) && is_file($this->getPath($id))) {
             @unlink($this->getPath($id));
@@ -147,12 +170,28 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     /**
      * Check if session ID exists.
      *
+     * The session data is kept to be returned by the following read().
+     *
      * @param string $id
      * @return bool
      */
     public function validateId(string $id): bool
     {
-        return $this->isValidId($id) && is_file($this->getPath($id));
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        $data = $this->fetch($id);
+
+        if ($data === null) {
+            return false;
+        }
+
+        $this->setPrefetched($id, $data);
+
+        return true;
+
     }
 
     /**
@@ -165,7 +204,7 @@ class LocalHandler implements SessionHandlerInterface, SessionUpdateTimestampHan
     public function updateTimestamp(string $id, string $data): bool
     {
 
-        if ($this->validateId($id)) {
+        if ($this->isValidId($id) && is_file($this->getPath($id))) {
             return @touch($this->getPath($id));
         }
 

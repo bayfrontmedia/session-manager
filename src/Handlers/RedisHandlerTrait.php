@@ -46,6 +46,7 @@ trait RedisHandlerTrait
      */
     public function close(): bool
     {
+        $this->clearPrefetched();
         return true;
     }
 
