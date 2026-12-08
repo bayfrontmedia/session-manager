@@ -6,6 +6,7 @@ A framework-agnostic PHP library to manage sessions using multiple storage optio
 - [Author](#author)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Tests](#tests)
 - [Usage](#usage)
 
 ## License
@@ -21,13 +22,22 @@ This project is open source and available under the [MIT License](LICENSE).
 
 ## Requirements
 
-* PHP `^8.0` (Tested up to `8.4`)
-* PDO PHP extension
+- PHP `^8.0` (Tested up to `8.5`)
+- PDO PHP extension (when using `PdoHandler`)
+- Redis PHP extension (when using `RedisHandler`)
 
 ## Installation
 
 ```shell
 composer require bayfrontmedia/session-manager
+```
+
+## Tests
+
+```shell
+composer install
+composer test
+composer analyse
 ```
 
 ## Usage
@@ -38,10 +48,14 @@ A `\SessionHandlerInterface` must be passed to the `Bayfront\SessionManager\Sess
 There are a variety of session handlers available, each with their own required configuration. 
 
 In addition, you may also create and use your own session handlers to be used with Session Manager.
+To support [strict mode](#start-using-session-manager), your own handlers should also implement `\SessionUpdateTimestampHandlerInterface`.
 
 **LocalHandler**
 
 The `LocalHandler` allows you to store sessions in the local filesystem using native PHP.
+
+The directory will be created with `0700` permissions if it does not already exist,
+and session files are created with `0600` permissions.
 
 ```php
 use Bayfront\SessionManager\Handlers\LocalHandler;
@@ -51,7 +65,9 @@ $handler = new LocalHandler('/root_path');
 
 **PdoHandler**
 
-The `PdoHandler` allows you to use a `PDO` instance for session storage in a database.
+The `PdoHandler` allows you to use a `PDO` instance for session storage in a MySQL/MariaDB database.
+
+NOTE: The `PdoHandler` sets the error mode of the `PDO` instance to `PDO::ERRMODE_EXCEPTION`.
 
 ```php
 use Bayfront\SessionManager\Handlers\PdoHandler;
@@ -78,7 +94,8 @@ try {
 The `PredisHandler` allows you to use a [Predis](https://github.com/predis/predis) `Client` instance 
 for session storage in Redis.
 
-The constructor requires a `Client` instance, along with the max lifetime value (in seconds). 
+The constructor requires a `Client` instance, along with the max lifetime value (in seconds),
+which should match the `sess_lifetime` Session config value. A value of `0` stores sessions without expiration.
 An optional key prefix can also be defined.
 
 ```php
@@ -104,7 +121,8 @@ Therefore, the `sess_gc_probability` Session config value should be `0` to disab
 The `RedisHandler` allows you to use a [Redis](https://github.com/phpredis/phpredis) instance using the 
 `redis` PHP extension for session storage in Redis.
 
-The constructor requires a `Redis` instance, along with the max lifetime value (in seconds).
+The constructor requires a `Redis` instance, along with the max lifetime value (in seconds),
+which should match the `sess_lifetime` Session config value. A value of `0` stores sessions without expiration.
 An optional key prefix can also be defined.
 
 ```php
@@ -148,20 +166,35 @@ $config = [
     'sess_regenerate_duration' => 300, // 0 to disable
     'sess_lifetime' => 3600, // 0 for "until the browser is closed"
     'sess_gc_probability' => 1, // 0 to disable garbage collection
-    'sess_gc_divisor' => 100
+    'sess_gc_divisor' => 100,
+    'sess_strict_mode' => true
 ];
 
 $session = new Session($handler, $config);
 ```
 
-The `cookie_*` keys allow you to configure the [session cookie parameters](https://www.php.net/manual/en/function.session-set-cookie-params.php).
+The `cookie_*` keys allow you to configure the 
+[session cookie parameters](https://www.php.net/manual/en/function.session-set-cookie-params.php).
 
-The `sess_regenerate_duration` key is the number of seconds interval before a new session is automatically created (prevents session fixation).
+The `sess_regenerate_duration` key is the number of seconds interval before 
+a new session is automatically created (prevents session fixation).
 Set to `0` to disable automatically regenerating sessions.
 
-The `sess_lifetime` key is the number of seconds the session will be valid. Set to `0` for the session to be valid only "until the browser is closed".
+The `sess_lifetime` key is the number of seconds the session will be valid. 
+Set to `0` for the session to be valid only "until the browser is closed".
+
+The `cookie_same_site` key must be `None`, `Lax` or `Strict`. Any other value will be treated as `Lax`.
 
 The `sess_gc_*` keys define the [probability](https://www.php.net/manual/en/session.configuration.php#ini.session.gc-probability) and [divisor](https://www.php.net/manual/en/session.configuration.php#ini.session.gc-divisor) for the garbage cleanup.
+When `sess_lifetime` is `0`, PHP's `session.gc_maxlifetime` setting is used to determine when sessions are garbage collected.
+
+The `sess_strict_mode` key enables PHP's [strict mode](https://www.php.net/manual/en/session.configuration.php#ini.session.use-strict-mode),
+which rejects uninitialized session ID's to help prevent session fixation.
+This value overrides the `session.use_strict_mode` setting in `php.ini`.
+
+NOTE: Strict mode requires the handler to implement `SessionUpdateTimestampHandlerInterface`,
+which all included handlers do. When using your own handler, implement its `validateId` method to return
+whether a session with the given ID exists. Otherwise, PHP will accept any session ID, even with strict mode enabled.
 
 **NOTE:** Be sure to call [start](#start) before using any other methods to ensure the session has begun.
 
@@ -410,6 +443,8 @@ Sets a value for a `$_SESSION` key in dot notation.
 $session->set('user.id', 5);
 ```
 
+<hr />
+
 ### forget
 
 **Description:**
@@ -470,7 +505,7 @@ Returns value of single flash data key in dot notation, or entire array, with op
 
 **Returns:**
 
-- (self)
+- (mixed)
 
 **Example:**
 

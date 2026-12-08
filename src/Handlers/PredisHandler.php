@@ -4,14 +4,22 @@ namespace Bayfront\SessionManager\Handlers;
 
 use Predis\Client;
 use SessionHandlerInterface;
+use SessionUpdateTimestampHandlerInterface;
 
-class PredisHandler implements SessionHandlerInterface
+class PredisHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
 {
+
+    use RedisHandlerTrait;
 
     protected Client $client;
     protected int $max_lifetime; // In seconds
     protected string $key_prefix;
 
+    /**
+     * @param Client $client
+     * @param int $max_lifetime (In seconds. 0 for no expiration)
+     * @param string $key_prefix
+     */
     public function __construct(Client $client, int $max_lifetime, string $key_prefix = '')
     {
         $this->client = $client;
@@ -20,49 +28,19 @@ class PredisHandler implements SessionHandlerInterface
     }
 
     /**
-     * Get key prefix.
-     *
-     * @return string
-     */
-    protected function getKeyPrefix(): string
-    {
-
-        $prefix = $this->key_prefix;
-
-        if ($prefix !== '') {
-            return rtrim($prefix, ':') . ':';
-        }
-
-        return $prefix;
-
-    }
-
-    /**
-     * @param string $path
-     * @param string $name (Name of cookie to be set)
-     *
-     * @return bool
-     */
-    public function open(string $path, string $name): bool
-    {
-        return true;
-    }
-
-    /**
-     * @return bool
-     */
-    public function close(): bool
-    {
-        return true;
-    }
-
-    /**
      * @param string $id
      * @return string
      */
     public function read(string $id): string
     {
-        return $this->client->get($this->getKeyPrefix() . $id) ?? '';
+
+        if (!$this->isValidId($id)) {
+            $this->clearPrefetched();
+            return '';
+        }
+
+        return $this->takePrefetched($id) ?? $this->client->get($this->getKeyPrefix() . $id) ?? '';
+
     }
 
     /**
@@ -72,8 +50,21 @@ class PredisHandler implements SessionHandlerInterface
      */
     public function write(string $id, string $data): bool
     {
-        $status = $this->client->setex($this->getKeyPrefix() . $id, $this->max_lifetime, $data);
-        return $status->getPayload() === 'OK';
+
+        $this->clearPrefetched();
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        if ($this->max_lifetime > 0) {
+            $status = $this->client->setex($this->getKeyPrefix() . $id, $this->max_lifetime, $data);
+        } else {
+            $status = $this->client->set($this->getKeyPrefix() . $id, $data);
+        }
+
+        return $status !== null && $status->getPayload() === 'OK';
+
     }
 
     /**
@@ -82,8 +73,11 @@ class PredisHandler implements SessionHandlerInterface
      */
     public function destroy(string $id): bool
     {
-        if ($this->client->exists($this->getKeyPrefix() . $id)) {
-            $this->client->del($this->getKeyPrefix() . $id) > 0;
+
+        $this->clearPrefetched();
+
+        if ($this->isValidId($id)) {
+            $this->client->del($this->getKeyPrefix() . $id);
         }
 
         return true;
@@ -91,12 +85,50 @@ class PredisHandler implements SessionHandlerInterface
     }
 
     /**
-     * @param int $max_lifetime
-     * @return int|false
+     * Check if session ID exists.
+     *
+     * The session data is kept to be returned by the following read().
+     *
+     * @param string $id
+     * @return bool
      */
-    public function gc(int $max_lifetime): int|false
+    public function validateId(string $id): bool
     {
-        return 0;
+
+        if (!$this->isValidId($id)) {
+            return false;
+        }
+
+        $data = $this->client->get($this->getKeyPrefix() . $id);
+
+        if ($data === null) {
+            return false;
+        }
+
+        $this->setPrefetched($id, $data);
+
+        return true;
+
+    }
+
+    /**
+     * Refresh expiration of unchanged session.
+     *
+     * @param string $id
+     * @param string $data
+     * @return bool
+     */
+    public function updateTimestamp(string $id, string $data): bool
+    {
+
+        if ($this->max_lifetime > 0
+            && $this->isValidId($id)
+            && $this->client->expire($this->getKeyPrefix() . $id, $this->max_lifetime) === 1) {
+            return true;
+        }
+
+        return $this->write($id, $data);
+
     }
 
 }
