@@ -24,7 +24,7 @@
   },
   "require": {
     "php": "^8.0",
-    "bayfrontmedia/php-array-helpers": "^2.0",
+    "bayfrontmedia/php-array-helpers": "^2.3",
     "bayfrontmedia/php-cookies": "^2.2",
     "predis/predis": "^3.3"
   },
