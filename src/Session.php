@@ -284,17 +284,18 @@ class Session
      *
      * When $delete_old_session = TRUE, the old session file will be deleted.
      *
+     * The session ID is not regenerated if headers have already been sent,
+     * as PHP is unable to send the new session cookie.
+     *
      * @param bool $delete_old_session
      * @return self
      */
     public function regenerate(bool $delete_old_session = false): self
     {
 
-        if ($this->isStarted()) {
-
-            session_regenerate_id($delete_old_session);
+        if ($this->isStarted() && !headers_sent()
+            && session_regenerate_id($delete_old_session)) {
             $this->set('__sess.last_regenerate', time());
-
         }
 
         return $this;

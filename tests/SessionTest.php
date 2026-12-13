@@ -187,6 +187,23 @@ class SessionTest extends TestCase
 
     }
 
+    public function testRegenerateAfterHeadersSent(): void
+    {
+
+        $session = $this->newSession()->start();
+        $id = $session->getId();
+        $last_regenerate = $session->getLastRegenerate();
+
+        echo ' ';
+        ob_flush(); // Send output so headers are sent
+
+        $this->assertTrue(headers_sent());
+        $this->assertSame($session, $session->regenerate(true));
+        $this->assertSame($id, $session->getId());
+        $this->assertSame($last_regenerate, $session->getLastRegenerate());
+
+    }
+
     public function testAutomaticRegenerate(): void
     {
 

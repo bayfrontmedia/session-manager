@@ -271,6 +271,9 @@ Regenerate new session ID.
 
 When `$delete_old_session = TRUE`, the old session file will be deleted.
 
+The session ID is not regenerated if headers have already been sent,
+as PHP is unable to send the new session cookie.
+
 **Parameters:**
 
 - `$delete_old_session = false` (bool)
